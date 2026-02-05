@@ -335,19 +335,52 @@ public extension UIView {
     // MARK: - Private Show/Hide Methods
     
     private func showToast(_ toast: UIView, duration: TimeInterval, point: CGPoint) {
+        if ToastManager.shared.isUpdateEnabled, let existingToast = activeToasts.firstObject as? UIView {
+            if let existingTimer = objc_getAssociatedObject(existingToast, &ToastKeys.timer) as? Timer {
+                existingTimer.invalidate()
+            }
+
+            existingToast.subviews.forEach { $0.removeFromSuperview() }
+            toast.subviews.forEach { subview in
+                let newSubview = type(of: subview).init()
+                if let label = subview as? UILabel, let newLabel = newSubview as? UILabel {
+                    newLabel.text = label.text
+                    newLabel.font = label.font
+                    newLabel.textColor = label.textColor
+                    newLabel.textAlignment = label.textAlignment
+                    newLabel.numberOfLines = label.numberOfLines
+                    newLabel.lineBreakMode = label.lineBreakMode
+                    newLabel.backgroundColor = label.backgroundColor
+                    newLabel.frame = label.frame
+                } else if let imageView = subview as? UIImageView, let newImageView = newSubview as? UIImageView {
+                    newImageView.image = imageView.image
+                    newImageView.contentMode = imageView.contentMode
+                    newImageView.frame = imageView.frame
+                }
+                existingToast.addSubview(newSubview)
+            }
+            existingToast.frame = toast.frame
+            existingToast.center = point
+
+            let timer = Timer(timeInterval: duration, target: self, selector: #selector(UIView.toastTimerDidFinish(_:)), userInfo: existingToast, repeats: false)
+            RunLoop.main.add(timer, forMode: .common)
+            objc_setAssociatedObject(existingToast, &ToastKeys.timer, timer, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            return
+        }
+
         toast.center = point
         toast.alpha = 0.0
-        
+
         if ToastManager.shared.isTapToDismissEnabled {
             let recognizer = UITapGestureRecognizer(target: self, action: #selector(UIView.handleToastTapped(_:)))
             toast.addGestureRecognizer(recognizer)
             toast.isUserInteractionEnabled = true
             toast.isExclusiveTouch = true
         }
-        
+
         activeToasts.add(toast)
         self.addSubview(toast)
-        
+
         UIView.animate(withDuration: ToastManager.shared.style.fadeDuration, delay: 0.0, options: [.curveEaseOut, .allowUserInteraction], animations: {
             toast.alpha = 1.0
         }) { _ in
@@ -697,52 +730,60 @@ public struct ToastStyle {
  notifications. Backed by a singleton instance.
 */
 public class ToastManager {
-    
+
     /**
      The `ToastManager` singleton instance.
-     
+
      */
     public static let shared = ToastManager()
-    
+
     /**
      The shared style. Used whenever toastViewForMessage(message:title:image:style:) is called
      with with a nil style.
-     
+
      */
     public var style = ToastStyle()
-    
+
     /**
      Enables or disables tap to dismiss on toast views. Default is `true`.
-     
+
      */
     public var isTapToDismissEnabled = true
-    
+
     /**
      Enables or disables queueing behavior for toast views. When `true`,
      toast views will appear one after the other. When `false`, multiple toast
      views will appear at the same time (potentially overlapping depending
      on their positions). This has no effect on the toast activity view,
      which operates independently of normal toast views. Default is `false`.
-     
+
      */
     public var isQueueEnabled = false
-    
+
+    /**
+     Enables or disables update behavior for toast views. When `true`,
+     consecutive toasts on the same view will update the message and reset
+     the timer instead of showing multiple toasts. Default is `false`.
+
+     */
+    public var isUpdateEnabled = false
+
     /**
      The default duration. Used for the `makeToast` and
      `showToast` methods that don't require an explicit duration.
      Default is 3.0.
-     
+
      */
     public var duration: TimeInterval = 3.0
-    
+
     /**
      Sets the default position. Used for the `makeToast` and
      `showToast` methods that don't require an explicit position.
      Default is `ToastPosition.Bottom`.
-     
+
      */
     public var position: ToastPosition = .bottom
-    
+
 }
 
 // MARK: - ToastPosition
