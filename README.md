@@ -9,6 +9,33 @@ Toast-Swift is a Swift extension that adds toast notifications to the `UIView` o
 
 **Toast-Swift is a native Swift port of [Toast for iOS](https://github.com/scalessec/Toast "Toast for iOS").**
 
+Custom blur (this fork)
+---------
+Requires iOS 14+, Swift 5.9+, and VisualEffectView 6.x. Swift Package Manager
+and the Xcode example/framework resolve VisualEffectView automatically.
+
+```swift
+var style = ToastStyle()
+style.blurRadius = 32
+style.backgroundColor = UIColor(red: 63/255, green: 58/255, blue: 71/255, alpha: 0.8)
+view.makeToast("Saved", style: style)
+
+// Activity toasts use the shared style and their separate background color.
+style.activityBackgroundColor = style.backgroundColor
+ToastManager.shared.style = style
+view.makeToastActivity(.center)
+```
+
+`blurRadius` defaults to `nil`, preserving existing appearance. A non-negative,
+finite value enables the effect; `nil`, negative values and non-finite values
+use the original background. Titles, messages and images remain sharp, and the
+blur is clipped to `cornerRadius` without clipping the outer shadow. Updating
+an active toast preserves the new background and its complete view hierarchy.
+
+For this fork use `https://github.com/xuanyuelin/Toast-Swift.git` (branch `master`).
+The upstream release installation examples below do not include this extension.
+Manual installations must also link VisualEffectView 6.x.
+
 Screenshots
 ---------
 ![Toast-Swift Screenshots](toast_swift_screenshot.jpg)
@@ -105,7 +132,7 @@ Manually
 ------------------
 
 1. Add `Toast.swift` to your project.
-2. Grab yourself a cold 🍺.
+2. Add and link VisualEffectView 6.x using Swift Package Manager or CocoaPods.
 
 Compatibility
 ------------------

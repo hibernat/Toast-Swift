@@ -25,6 +25,7 @@
 
 import UIKit
 import ObjectiveC
+import VisualEffectView
 
 /**
  Toast is a Swift extension that adds toast notifications to the `UIView` object class.
@@ -293,6 +294,24 @@ public extension UIView {
         }
     }
     
+    /// Keep clipping on the background only, so an optional toast shadow is not clipped.
+    private func configureToastBackground(style: ToastStyle, color: UIColor) {
+        guard let radius = style.blurRadius, radius.isFinite, radius >= 0 else {
+            backgroundColor = color
+            return
+        }
+        backgroundColor = .clear
+        let background = VisualEffectView()
+        background.blurRadius = radius
+        background.backgroundColor = color
+        background.frame = bounds
+        background.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        background.layer.cornerRadius = style.cornerRadius
+        background.clipsToBounds = true
+        background.isUserInteractionEnabled = false
+        insertSubview(background, at: 0)
+    }
+
     // MARK: - Private Activity Methods
     
     private func makeToastActivity(_ toast: UIView, point: CGPoint) {
@@ -312,7 +331,7 @@ public extension UIView {
         let style = ToastManager.shared.style
         
         let activityView = UIView(frame: CGRect(x: 0.0, y: 0.0, width: style.activitySize.width, height: style.activitySize.height))
-        activityView.backgroundColor = style.activityBackgroundColor
+        activityView.configureToastBackground(style: style, color: style.activityBackgroundColor)
         activityView.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin, .flexibleBottomMargin]
         activityView.layer.cornerRadius = style.cornerRadius
         
@@ -341,26 +360,17 @@ public extension UIView {
             }
 
             existingToast.subviews.forEach { $0.removeFromSuperview() }
-            toast.subviews.forEach { subview in
-                let newSubview = type(of: subview).init()
-                if let label = subview as? UILabel, let newLabel = newSubview as? UILabel {
-                    newLabel.text = label.text
-                    newLabel.font = label.font
-                    newLabel.textColor = label.textColor
-                    newLabel.textAlignment = label.textAlignment
-                    newLabel.numberOfLines = label.numberOfLines
-                    newLabel.lineBreakMode = label.lineBreakMode
-                    newLabel.backgroundColor = label.backgroundColor
-                    newLabel.frame = label.frame
-                } else if let imageView = subview as? UIImageView, let newImageView = newSubview as? UIImageView {
-                    newImageView.image = imageView.image
-                    newImageView.contentMode = imageView.contentMode
-                    newImageView.frame = imageView.frame
-                }
-                existingToast.addSubview(newSubview)
-            }
             existingToast.frame = toast.frame
             existingToast.center = point
+            existingToast.backgroundColor = toast.backgroundColor
+            existingToast.layer.cornerRadius = toast.layer.cornerRadius
+            existingToast.layer.shadowColor = toast.layer.shadowColor
+            existingToast.layer.shadowOpacity = toast.layer.shadowOpacity
+            existingToast.layer.shadowRadius = toast.layer.shadowRadius
+            existingToast.layer.shadowOffset = toast.layer.shadowOffset
+            // Move the complete views: reconstructing UILabel/UIImageView alone
+            // loses custom backgrounds and VisualEffectView's blur configuration.
+            toast.subviews.forEach { existingToast.addSubview($0) }
 
             let timer = Timer(timeInterval: duration, target: self, selector: #selector(UIView.toastTimerDidFinish(_:)), userInfo: existingToast, repeats: false)
             RunLoop.main.add(timer, forMode: .common)
@@ -455,7 +465,6 @@ public extension UIView {
         var imageView: UIImageView?
         
         let wrapperView = UIView()
-        wrapperView.backgroundColor = style.backgroundColor
         wrapperView.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin, .flexibleBottomMargin]
         wrapperView.layer.cornerRadius = style.cornerRadius
         
@@ -541,6 +550,7 @@ public extension UIView {
         let wrapperHeight = max((messageRect.origin.y + messageRect.size.height + style.verticalPadding), (imageRect.size.height + (style.verticalPadding * 2.0)))
         
         wrapperView.frame = CGRect(x: 0.0, y: 0.0, width: wrapperWidth, height: wrapperHeight)
+        wrapperView.configureToastBackground(style: style, color: style.backgroundColor)
         
         if let titleLabel = titleLabel {
             titleRect.size.width = longerWidth
@@ -583,6 +593,14 @@ public struct ToastStyle {
      The background color. Default is `.black` at 80% opacity.
     */
     public var backgroundColor: UIColor = UIColor.black.withAlphaComponent(0.8)
+
+    /**
+     Optional custom background blur radius in points, for both message and activity toasts.
+     Default is `nil` (the original solid/translucent background).
+     When enabled, `backgroundColor` or `activityBackgroundColor` is applied to the blur view.
+     Negative and non-finite values disable blur. Zero is a valid, unblurred effect.
+    */
+    public var blurRadius: CGFloat? = nil
     
     /**
      The title color. Default is `UIColor.whiteColor()`.
