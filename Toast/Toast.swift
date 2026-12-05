@@ -25,6 +25,7 @@
 
 import UIKit
 import ObjectiveC
+import VisualEffectView
 
 /**
  Toast is a Swift extension that adds toast notifications to the `UIView` object class.
@@ -293,6 +294,24 @@ public extension UIView {
         }
     }
     
+    /// Keep clipping on the background only, so an optional toast shadow is not clipped.
+    private func configureToastBackground(style: ToastStyle, color: UIColor) {
+        guard let radius = style.blurRadius, radius.isFinite, radius >= 0 else {
+            backgroundColor = color
+            return
+        }
+        backgroundColor = .clear
+        let background = VisualEffectView()
+        background.blurRadius = radius
+        background.backgroundColor = color
+        background.frame = bounds
+        background.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        background.layer.cornerRadius = style.cornerRadius
+        background.clipsToBounds = true
+        background.isUserInteractionEnabled = false
+        insertSubview(background, at: 0)
+    }
+
     // MARK: - Private Activity Methods
     
     private func makeToastActivity(_ toast: UIView, point: CGPoint) {
@@ -312,7 +331,7 @@ public extension UIView {
         let style = ToastManager.shared.style
         
         let activityView = UIView(frame: CGRect(x: 0.0, y: 0.0, width: style.activitySize.width, height: style.activitySize.height))
-        activityView.backgroundColor = style.activityBackgroundColor
+        activityView.configureToastBackground(style: style, color: style.activityBackgroundColor)
         activityView.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin, .flexibleBottomMargin]
         activityView.layer.cornerRadius = style.cornerRadius
         
@@ -335,19 +354,43 @@ public extension UIView {
     // MARK: - Private Show/Hide Methods
     
     private func showToast(_ toast: UIView, duration: TimeInterval, point: CGPoint) {
+        if ToastManager.shared.isUpdateEnabled, let existingToast = activeToasts.firstObject as? UIView {
+            if let existingTimer = objc_getAssociatedObject(existingToast, &ToastKeys.timer) as? Timer {
+                existingTimer.invalidate()
+            }
+
+            existingToast.subviews.forEach { $0.removeFromSuperview() }
+            existingToast.frame = toast.frame
+            existingToast.center = point
+            existingToast.backgroundColor = toast.backgroundColor
+            existingToast.layer.cornerRadius = toast.layer.cornerRadius
+            existingToast.layer.shadowColor = toast.layer.shadowColor
+            existingToast.layer.shadowOpacity = toast.layer.shadowOpacity
+            existingToast.layer.shadowRadius = toast.layer.shadowRadius
+            existingToast.layer.shadowOffset = toast.layer.shadowOffset
+            // Move the complete views: reconstructing UILabel/UIImageView alone
+            // loses custom backgrounds and VisualEffectView's blur configuration.
+            toast.subviews.forEach { existingToast.addSubview($0) }
+
+            let timer = Timer(timeInterval: duration, target: self, selector: #selector(UIView.toastTimerDidFinish(_:)), userInfo: existingToast, repeats: false)
+            RunLoop.main.add(timer, forMode: .common)
+            objc_setAssociatedObject(existingToast, &ToastKeys.timer, timer, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+            return
+        }
+
         toast.center = point
         toast.alpha = 0.0
-        
+
         if ToastManager.shared.isTapToDismissEnabled {
             let recognizer = UITapGestureRecognizer(target: self, action: #selector(UIView.handleToastTapped(_:)))
             toast.addGestureRecognizer(recognizer)
             toast.isUserInteractionEnabled = true
             toast.isExclusiveTouch = true
         }
-        
+
         activeToasts.add(toast)
         self.addSubview(toast)
-        
+
         UIView.animate(withDuration: ToastManager.shared.style.fadeDuration, delay: 0.0, options: [.curveEaseOut, .allowUserInteraction], animations: {
             toast.alpha = 1.0
         }) { _ in
@@ -422,7 +465,6 @@ public extension UIView {
         var imageView: UIImageView?
         
         let wrapperView = UIView()
-        wrapperView.backgroundColor = style.backgroundColor
         wrapperView.autoresizingMask = [.flexibleLeftMargin, .flexibleRightMargin, .flexibleTopMargin, .flexibleBottomMargin]
         wrapperView.layer.cornerRadius = style.cornerRadius
         
@@ -508,6 +550,7 @@ public extension UIView {
         let wrapperHeight = max((messageRect.origin.y + messageRect.size.height + style.verticalPadding), (imageRect.size.height + (style.verticalPadding * 2.0)))
         
         wrapperView.frame = CGRect(x: 0.0, y: 0.0, width: wrapperWidth, height: wrapperHeight)
+        wrapperView.configureToastBackground(style: style, color: style.backgroundColor)
         
         if let titleLabel = titleLabel {
             titleRect.size.width = longerWidth
@@ -550,6 +593,14 @@ public struct ToastStyle {
      The background color. Default is `.black` at 80% opacity.
     */
     public var backgroundColor: UIColor = UIColor.black.withAlphaComponent(0.8)
+
+    /**
+     Optional custom background blur radius in points, for both message and activity toasts.
+     Default is `nil` (the original solid/translucent background).
+     When enabled, `backgroundColor` or `activityBackgroundColor` is applied to the blur view.
+     Negative and non-finite values disable blur. Zero is a valid, unblurred effect.
+    */
+    public var blurRadius: CGFloat? = nil
     
     /**
      The title color. Default is `UIColor.whiteColor()`.
@@ -697,52 +748,60 @@ public struct ToastStyle {
  notifications. Backed by a singleton instance.
 */
 public class ToastManager {
-    
+
     /**
      The `ToastManager` singleton instance.
-     
+
      */
     public static let shared = ToastManager()
-    
+
     /**
      The shared style. Used whenever toastViewForMessage(message:title:image:style:) is called
      with with a nil style.
-     
+
      */
     public var style = ToastStyle()
-    
+
     /**
      Enables or disables tap to dismiss on toast views. Default is `true`.
-     
+
      */
     public var isTapToDismissEnabled = true
-    
+
     /**
      Enables or disables queueing behavior for toast views. When `true`,
      toast views will appear one after the other. When `false`, multiple toast
      views will appear at the same time (potentially overlapping depending
      on their positions). This has no effect on the toast activity view,
      which operates independently of normal toast views. Default is `false`.
-     
+
      */
     public var isQueueEnabled = false
-    
+
+    /**
+     Enables or disables update behavior for toast views. When `true`,
+     consecutive toasts on the same view will update the message and reset
+     the timer instead of showing multiple toasts. Default is `false`.
+
+     */
+    public var isUpdateEnabled = false
+
     /**
      The default duration. Used for the `makeToast` and
      `showToast` methods that don't require an explicit duration.
      Default is 3.0.
-     
+
      */
     public var duration: TimeInterval = 3.0
-    
+
     /**
      Sets the default position. Used for the `makeToast` and
      `showToast` methods that don't require an explicit position.
      Default is `ToastPosition.Bottom`.
-     
+
      */
     public var position: ToastPosition = .bottom
-    
+
 }
 
 // MARK: - ToastPosition
